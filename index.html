@@ -162,8 +162,9 @@ td .sub{display:block;font-size:11px;color:var(--muted);font-weight:400}
 .dp{position:relative;width:36px;height:36px;padding:0;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:50%;font-weight:500;font-size:14px;line-height:1}
 .dp:hover{border-color:var(--muted);color:var(--ink)}
 .dp[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
-.dp[data-n="2"]::after{content:'2';position:absolute;top:-6px;right:-6px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding-top:1px;min-width:16px;height:16px;line-height:1;border-radius:8px;background:var(--ink);color:var(--bg);font-size:11px;font-weight:700}
-.sess{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:2.2px 0 0;box-sizing:border-box;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:700;line-height:1}
+.dbadge{position:absolute;top:-6px;right:-6px;width:16px;height:16px;border-radius:50%;background:var(--ink);color:var(--bg);display:block;pointer-events:none}
+.dbadge svg,.sess svg{display:block;width:100%;height:100%}
+.sess{display:inline-flex;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent)}
 .dayline{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .stackform{display:flex;flex-direction:column;gap:8px}
 .f2{display:grid;grid-template-columns:minmax(0,1fr) 128px auto;gap:8px;align-items:center}
@@ -339,6 +340,12 @@ function cleanup(d,mid){
 }
 
 /* ---------- weekdays of a member ---------- */
+// 숫자를 글꼴이 아니라 도형으로 그려서, 기기마다 글꼴이 달라도 항상 정중앙에 와요.
+function numSvg(n){
+  const d=n===2?'M8.6 9.2C8.6 6.8 10.4 5.6 12 5.6C13.9 5.6 15.4 6.9 15.4 8.8C15.4 10.6 14.1 11.8 12.6 13.2L8.6 18.2H15.7':'M10.2 8.3L13.6 5.8V18.2';
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+d+'" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+function numBadge(cls,n,label){const e=document.createElement('span');e.className=cls;e.innerHTML=numSvg(n);e.setAttribute('role','img');e.setAttribute('aria-label',label);return e}
 const dbls=m=>m.dbl||(m.dbl=[]);
 const dayLabel=m=>m.days.map(n=>DAYS[n]+(dbls(m).indexOf(n)>=0?'×2':'')).join(',');
 const hasDay=(m,w)=>m.days.indexOf(w)>=0;
@@ -363,7 +370,8 @@ function dayPicker(sel,min,onChange,dbl){
   const paint=(b,n)=>{
     const on=sel.indexOf(n)>=0,two=!!dbl&&dbl.indexOf(n)>=0;
     b.setAttribute('aria-pressed',String(on));
-    if(two)b.setAttribute('data-n','2');else b.removeAttribute('data-n');
+    const old=b.querySelector('.dbadge');if(old)old.remove();
+    if(two)b.append(numBadge('dbadge',2,'하루 2회'));
     b.setAttribute('aria-label',DAYS[n]+(on?(two?' 하루 2회':' 하루 1회'):' 안 옴'));
   };
   [1,2,3,4,5].forEach(n=>{
@@ -605,7 +613,7 @@ function row(m,d,extra,sess){
 
   const who=h('div',{class:'who'},
     h('span',{class:'name'},m.name),
-    two&&!extra?h('span',{class:'tag sess'},sess===2?'2':'1'):null,
+    two&&!extra?numBadge('tag sess',sess===2?2:1,sess===2?'2회차':'1회차'):null,
     extra?h('span',{class:'tag'},'정규 '+dayLabel(m)):null,
     sess===1?h('button',{class:'link',type:'button',onclick:()=>{ui.editing=m.id;ui.confirmDel=null;ui.focus='ed-name';render()}},'수정'):null,
     h('button',{class:'link',type:'button',onclick:()=>{ui.memoOpen.has(mkey)&&!rec.memo?ui.memoOpen.delete(mkey):ui.memoOpen.add(mkey);ui.focus='memo-'+mkey;render()}},'메모',rec.memo?h('span',{class:'dot','aria-label':'메모 있음'}):null),
