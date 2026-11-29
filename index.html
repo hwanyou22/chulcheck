@@ -159,9 +159,11 @@ td .sub{display:block;font-size:11px;color:var(--muted);font-weight:400}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
 .card h2{margin:0;font-size:16px;font-weight:700}
 .dpick{display:flex;gap:8px;flex-wrap:wrap}
-.dp{width:36px;height:36px;padding:0;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:50%;font-weight:500;font-size:14px;line-height:1}
+.dp{position:relative;width:36px;height:36px;padding:0;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:50%;font-weight:500;font-size:14px;line-height:1}
 .dp:hover{border-color:var(--muted);color:var(--ink)}
 .dp[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.dp[data-n="2"]::after{content:'2';position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;line-height:16px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:11px;font-weight:700}
+.sess{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:700;line-height:1}
 .dayline{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .stackform{display:flex;flex-direction:column;gap:8px}
 .f2{display:grid;grid-template-columns:minmax(0,1fr) 128px auto;gap:8px;align-items:center}
@@ -319,10 +321,12 @@ function h(tag,attrs){
 const recOf=(d,mid)=>(S.records[d]||{})[mid]||null;
 function ensure(d,mid){const day=S.records[d]=S.records[d]||{};return day[mid]=day[mid]||{s:null,mk:null,memo:''}}
 function openAbsences(mid,exceptDate){
-  const linked=new Set(),out=[];
-  for(const d in S.records){const r=S.records[d][mid];if(r&&r.s==='makeup'&&r.mk&&d!==exceptDate)linked.add(r.mk)}
-  for(const d in S.records){const r=S.records[d][mid];if(r&&r.s==='absent'&&!linked.has(d))out.push(d)}
-  return out.sort();
+  const ids=[mid,sid2(mid)],link={},ab=[],out=[];
+  for(const d in S.records)ids.forEach(id=>{const r=S.records[d][id];
+    if(r&&r.s==='makeup'&&r.mk&&d!==exceptDate)link[r.mk]=(link[r.mk]||0)+1;
+    if(r&&r.s==='absent')ab.push(d)});
+  ab.sort().forEach(d=>{if(link[d]>0)link[d]--;else out.push(d)});
+  return out;
 }
 function pick(d,m,s){
   const r=ensure(d,m.id);
@@ -335,26 +339,46 @@ function cleanup(d,mid){
 }
 
 /* ---------- weekdays of a member ---------- */
-const dayLabel=m=>m.days.map(n=>DAYS[n]).join(',');
+const dbls=m=>m.dbl||(m.dbl=[]);
+const dayLabel=m=>m.days.map(n=>DAYS[n]+(dbls(m).indexOf(n)>=0?'×2':'')).join(',');
 const hasDay=(m,w)=>m.days.indexOf(w)>=0;
+const hasDbl=(m,w)=>dbls(m).indexOf(w)>=0;
+const sid2=id=>id+'~2', baseId=id=>String(id).replace(/~2$/,'');
 function parseDays(v){
-  if(typeof v==='number')return v>=1&&v<=5?[v]:[1];
-  const out=[];
-  String(v==null?'':v).split('').forEach(ch=>{const i='월화수목금'.indexOf(ch);const n=i>=0?i+1:(/[1-5]/.test(ch)?Number(ch):0);if(n&&out.indexOf(n)<0)out.push(n)});
-  return out.length?out.sort():[1];
+  if(typeof v==='number')return {days:v>=1&&v<=5?[v]:[1],dbl:[]};
+  const days=[],dbl=[];
+  String(v==null?'':v).split(/[,\s]+/).forEach(tok=>{
+    if(!tok)return;
+    const i='월화수목금'.indexOf(tok[0]);const n=i>=0?i+1:(/^[1-5]$/.test(tok[0])?Number(tok[0]):0);
+    if(!n)return;
+    if(days.indexOf(n)<0)days.push(n);
+    if(tok.length>1&&/[×x*²]/.test(tok.slice(1))&&dbl.indexOf(n)<0)dbl.push(n);
+  });
+  days.sort();
+  return days.length?{days:days,dbl:dbl.sort()}:{days:[1],dbl:[]};
 }
-function toggleIn(arr,n,min){
-  const i=arr.indexOf(n);
-  if(i>=0){if(arr.length<=min){toast('요일은 하나 이상 선택해야 해요',true);return false}arr.splice(i,1)}
-  else{arr.push(n);arr.sort()}
-  return true;
-}
-// 요일 버튼 5개(여러 개 선택). sel 배열을 직접 고쳐요.
-function dayPicker(sel,min,onChange){
-  const g=h('div',{class:'dpick',role:'group','aria-label':'요일 선택 (여러 개 선택 가능)'});
-  [1,2,3,4,5].forEach(n=>g.append(h('button',{type:'button',class:'dp','aria-pressed':String(sel.indexOf(n)>=0),onclick:e=>{
-    if(toggleIn(sel,n,min)){e.currentTarget.setAttribute('aria-pressed',String(sel.indexOf(n)>=0));if(onChange)onChange()}
-  }},DAYS[n])));
+// 요일 버튼 5개. 누를 때마다 없음 → 1회 → 하루 2회 → 없음. sel/dbl 배열을 직접 고쳐요.
+function dayPicker(sel,min,onChange,dbl){
+  const g=h('div',{class:'dpick',role:'group','aria-label':'요일 선택 (여러 개 선택 가능, 한 번 더 누르면 하루 2회)'});
+  const paint=(b,n)=>{
+    const on=sel.indexOf(n)>=0,two=!!dbl&&dbl.indexOf(n)>=0;
+    b.setAttribute('aria-pressed',String(on));
+    if(two)b.setAttribute('data-n','2');else b.removeAttribute('data-n');
+    b.setAttribute('aria-label',DAYS[n]+(on?(two?' 하루 2회':' 하루 1회'):' 안 옴'));
+  };
+  [1,2,3,4,5].forEach(n=>{
+    const b=h('button',{type:'button',class:'dp',onclick:()=>{
+      const on=sel.indexOf(n)>=0,two=!!dbl&&dbl.indexOf(n)>=0;
+      if(!on){sel.push(n);sel.sort()}
+      else if(dbl&&!two){dbl.push(n);dbl.sort()}
+      else{
+        if(sel.length<=min){toast('요일은 하나 이상 선택해야 해요',true);if(two)dbl.splice(dbl.indexOf(n),1)}
+        else{sel.splice(sel.indexOf(n),1);if(two)dbl.splice(dbl.indexOf(n),1)}
+      }
+      paint(b,n);if(onChange)onChange();
+    }},DAYS[n]);
+    paint(b,n);g.append(b);
+  });
   return g;
 }
 
@@ -438,7 +462,8 @@ async function reload(){
   S.members=[];S.removed=[];S.records={};S.rows={};
   ((v[0]&&v[0].values)||[]).forEach((r,i)=>{
     const id=String(r[0]==null?'':r[0]).trim();if(!id)return;
-    const m={id:id,name:String(r[1]==null?'':r[1]),days:parseDays(r[2]),fee:Number(r[3])||0,row:i+2};
+    const pd=parseDays(r[2]);
+    const m={id:id,name:String(r[1]==null?'':r[1]),days:pd.days,dbl:pd.dbl,fee:Number(r[3])||0,row:i+2};
     if(r[4]!==undefined&&String(r[4]).trim()!==''){m.del=true;S.removed.push(m)}else S.members.push(m);
   });
   ((v[1]&&v[1].values)||[]).forEach((r,i)=>{
@@ -453,7 +478,7 @@ async function putRow(range,vals){await api(SH+'/'+S.sheetId+'/values/'+enc(rang
 async function appendRow(range,vals){return api(SH+'/'+S.sheetId+'/values/'+enc(range)+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',body:JSON.stringify({values:[vals]})})}
 async function writeMember(mid){
   const m=S.members.find(x=>x.id===mid)||S.removed.find(x=>x.id===mid);if(!m)return;
-  const vals=[m.id,m.name,m.days.map(n=>DAYS[n]).join(','),Number(m.fee)||0,m.del?'1':''];
+  const vals=[m.id,m.name,dayLabel(m),Number(m.fee)||0,m.del?'1':''];
   if(m.row)await putRow('인원!A'+m.row+':E'+m.row,vals);
   else m.row=rowFrom(await appendRow('인원!A:E',vals));
 }
@@ -516,7 +541,7 @@ function onExpired(){
 }
 window.addEventListener('online',()=>{if(dirtyAny()&&S.sheetId)kick()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&dirtyAny()&&tokenValid())flush()});
-function addMember(name,days,fee){const m={id:'m'+uid(),name:name,days:days.slice().sort(),fee:fee||0};S.members.push(m);markMem(m.id);return m}
+function addMember(name,days,fee,dbl){const m={id:'m'+uid(),name:name,days:days.slice().sort(),dbl:(dbl||[]).filter(n=>days.indexOf(n)>=0),fee:fee||0};S.members.push(m);markMem(m.id);return m}
 function removeMember(m){m.del=true;S.members=S.members.filter(x=>x!==m);S.removed.push(m);markMem(m.id)}
 
 /* ---------- attendance tab ---------- */
@@ -535,25 +560,27 @@ function viewAtt(){
   for(let i=0;i<5;i++){
     const d=addDays(mon,i);
     const regs=S.members.filter(m=>hasDay(m,i+1));
-    const done=regs.filter(m=>{const r=recOf(d,m.id);return r&&r.s}).length;
+    const ids=sessIds(regs,d,i+1);
+    const done=ids.filter(id=>{const r=recOf(d,id);return r&&r.s}).length;
     days.append(h('button',{type:'button',class:'day'+(d===sel?' on':'')+(d===todayKey?' today':''),'aria-pressed':String(d===sel),onclick:()=>{ui.sel=d;reset();render()}},
       h('span',{class:'dw'},DAYS[i+1]),
       h('span',{class:'dn'},String(parse(d).getDate())),
-      h('span',{class:'dc'},regs.length?done+'/'+regs.length:'–')));
+      h('span',{class:'dc'},ids.length?done+'/'+ids.length:'–')));
   }
   root.append(days);
   root.append(h('div',{class:'divider',role:'separator'}));
 
   const regs=S.members.filter(m=>hasDay(m,w));
   const extras=S.members.filter(m=>!hasDay(m,w)&&recOf(sel,m.id));
-  const done=regs.filter(m=>{const r=recOf(sel,m.id);return r&&r.s}).length;
+  const sids=sessIds(regs,sel,w);
+  const done=sids.filter(id=>{const r=recOf(sel,id);return r&&r.s}).length;
   const dt=parse(sel);
   root.append(h('div',{class:'list-head'},
     h('h2',null,(dt.getMonth()+1)+'월 '+dt.getDate()+'일 '+DAYS[w]+'요일'),
-    h('span',{class:'muted'},regs.length?'체크 '+done+' / '+regs.length+'명':'등록된 인원 없음')));
+    h('span',{class:'muted'},sids.length?'체크 '+done+' / '+sids.length+'건':'등록된 인원 없음')));
 
   const rows=h('div',{class:'rows'});
-  regs.forEach(m=>rows.append(row(m,sel,false)));
+  regs.forEach(m=>{rows.append(row(m,sel,false,1));if(hasDbl(m,w)||recOf(sel,sid2(m.id)))rows.append(row(m,sel,false,2))});
   extras.forEach(m=>rows.append(row(m,sel,true)));
   if(!regs.length&&!extras.length)rows.append(h('div',{class:'empty'},'이 요일에 정규로 등록된 인원이 없습니다. 설정에서 인원을 등록하세요.'));
   root.append(rows);
@@ -564,23 +591,30 @@ function viewAtt(){
     h('button',{class:'btn dashed',type:'button',onclick:()=>{ui.addingExtra=!ui.addingExtra;ui.focus='extra-pick';render()}},'+ 보강 인원 추가')));
   return root;
 }
+function sessIds(regs,d,w){const o=[];regs.forEach(m=>{o.push(m.id);if(hasDbl(m,w)||recOf(d,sid2(m.id)))o.push(sid2(m.id))});return o}
 function reset(){ui.editing=null;ui.confirmDel=null;ui.addingExtra=false}
 
-function row(m,d,extra){
-  if(ui.editing===m.id)return editRow(m);
-  const rec=recOf(d,m.id)||{};
-  const mkey=d+'|'+m.id;
+function row(m,d,extra,sess){
+  sess=sess||1;
+  if(sess===1&&ui.editing===m.id)return editRow(m);
+  const id=sess===2?sid2(m.id):m.id;
+  const w=wd(d),two=hasDbl(m,w)||!!recOf(d,sid2(m.id));
+  const rec=recOf(d,id)||{};
+  const mkey=d+'|'+id;
   const memoOpen=ui.memoOpen.has(mkey)||!!rec.memo;
 
   const who=h('div',{class:'who'},
     h('span',{class:'name'},m.name),
+    two&&!extra?h('span',{class:'tag sess'},sess===2?'2':'1'):null,
     extra?h('span',{class:'tag'},'정규 '+dayLabel(m)):null,
-    h('button',{class:'link',type:'button',onclick:()=>{ui.editing=m.id;ui.confirmDel=null;ui.focus='ed-name';render()}},'수정'),
+    sess===1?h('button',{class:'link',type:'button',onclick:()=>{ui.editing=m.id;ui.confirmDel=null;ui.focus='ed-name';render()}},'수정'):null,
     h('button',{class:'link',type:'button',onclick:()=>{ui.memoOpen.has(mkey)&&!rec.memo?ui.memoOpen.delete(mkey):ui.memoOpen.add(mkey);ui.focus='memo-'+mkey;render()}},'메모',rec.memo?h('span',{class:'dot','aria-label':'메모 있음'}):null),
-    extra?h('button',{class:'link',type:'button',onclick:()=>{const r=recOf(d,m.id);if(r&&(r.s||r.memo)){r.s=null;r.mk=null;r.memo=''}delete S.records[d][m.id];markRec(d,m.id);render()}},'빼기'):null);
+    sess===1&&!extra&&!two?h('button',{class:'link',type:'button',onclick:()=>{ensure(d,sid2(m.id));render()}},'한 번 더'):null,
+    extra?h('button',{class:'link',type:'button',onclick:()=>{const r=recOf(d,id);if(r&&(r.s||r.memo)){r.s=null;r.mk=null;r.memo=''}delete S.records[d][id];markRec(d,id);render()}},'빼기'):null,
+    sess===2&&!hasDbl(m,w)?h('button',{class:'link',type:'button',onclick:()=>{const r=recOf(d,id);if(r&&(r.s||r.memo)){r.s=null;r.mk=null;r.memo=''}markRec(d,id);delete S.records[d][id];render()}},'빼기'):null);
 
-  const seg=h('div',{class:'seg',role:'group','aria-label':m.name+' 출결'});
-  ST.forEach(p=>seg.append(h('button',{type:'button','data-s':p[0],'aria-pressed':String(rec.s===p[0]),onclick:()=>pick(d,m,p[0])},p[1])));
+  const seg=h('div',{class:'seg',role:'group','aria-label':m.name+(two?(sess===2?' 2회차':' 1회차'):'')+' 출결'});
+  ST.forEach(p=>seg.append(h('button',{type:'button','data-s':p[0],'aria-pressed':String(rec.s===p[0]),onclick:()=>pick(d,{id:id},p[0])},p[1])));
 
   const card=h('div',{class:'row'},who,seg);
 
@@ -588,15 +622,16 @@ function row(m,d,extra){
   if(rec.s==='makeup'){
     const opts=openAbsences(m.id,d);
     if(rec.mk&&opts.indexOf(rec.mk)<0){opts.push(rec.mk);opts.sort()}
-    const selEl=h('select',{id:'mk-'+mkey,'aria-label':'보강 대상 결석',onchange:e=>{ensure(d,m.id).mk=e.target.value||null;markRec(d,m.id)}},
-      h('option',{value:''},opts.length?'결석 날짜 선택':'연결할 결석 기록 없음'),
-      opts.map(o=>h('option',{value:o,selected:o===rec.mk},short(o)+' 결석')));
+    const uo=opts.filter((o,i)=>opts.indexOf(o)===i);
+    const selEl=h('select',{id:'mk-'+mkey,'aria-label':'보강 대상 결석',onchange:e=>{ensure(d,id).mk=e.target.value||null;markRec(d,id)}},
+      h('option',{value:''},uo.length?'결석 날짜 선택':'연결할 결석 기록 없음'),
+      uo.map(o=>h('option',{value:o,selected:o===rec.mk},short(o)+' 결석')));
     detail.push(h('label',{for:'mk-'+mkey},'보강 대상'),selEl);
   }
   if(memoOpen){
     detail.push(h('input',{class:'memo',id:'memo-'+mkey,type:'text',value:rec.memo||'',placeholder:'메모','aria-label':'메모',
-      oninput:e=>{ensure(d,m.id).memo=e.target.value;markRec(d,m.id)},
-      onblur:()=>{cleanup(d,m.id);markRec(d,m.id)}}));
+      oninput:e=>{ensure(d,id).memo=e.target.value;markRec(d,id)},
+      onblur:()=>{cleanup(d,id);markRec(d,id)}}));
   }
   if(detail.length)card.append(h('div',{class:'detail'},detail));
   return card;
@@ -604,15 +639,15 @@ function row(m,d,extra){
 
 function editRow(m){
   const name=h('input',{id:'ed-name',type:'text',value:m.name,'aria-label':'이름'});
-  const dsel=m.days.slice();
+  const dsel=m.days.slice(),ddbl=dbls(m).slice();
   const confirming=ui.confirmDel===m.id;
   return h('div',{class:'row editing'},
-    h('div',{class:'stackform'},name,dayPicker(dsel,1)),
-    h('p',{class:'hint'},'요일은 여러 개 고를 수 있어요. 바꿔도 지난 출결 기록은 그대로 남습니다.'),
+    h('div',{class:'stackform'},name,dayPicker(dsel,1,null,ddbl)),
+    h('p',{class:'hint'},'요일은 여러 개 고를 수 있고, 한 번 더 누르면 그 요일은 하루 2회예요. 바꿔도 지난 출결 기록은 그대로 남습니다.'),
     h('div',{class:'actions'},
       h('button',{class:'btn primary small',type:'button',onclick:()=>{
         const v=name.value.trim();if(!v){name.focus();return}
-        m.name=v;m.days=dsel;ui.editing=null;ui.confirmDel=null;markMem(m.id);render();
+        m.name=v;m.days=dsel;m.dbl=ddbl;ui.editing=null;ui.confirmDel=null;markMem(m.id);render();
       }},'저장'),
       h('button',{class:'btn small',type:'button',onclick:()=>{ui.editing=null;ui.confirmDel=null;render()}},'취소'),
       h('button',{class:'btn small danger',type:'button',onclick:()=>{
@@ -642,16 +677,14 @@ function extraForm(d){
 /* ---------- month tab ---------- */
 function shiftMonth(ym,n){const a=ym.split('-').map(Number);const d=new Date(a[0],a[1]-1+n,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)}
 function monthStats(ym){
-  const linked=new Set();
-  for(const d in S.records)for(const mid in S.records[d]){const r=S.records[d][mid];if(r.s==='makeup'&&r.mk)linked.add(mid+'|'+r.mk)}
   return S.members.map(m=>{
+    const ids=[m.id,sid2(m.id)],link={},ab=[];
     const c={present:0,absent:0,makeup:0,cancel:0,open:0};
-    for(const d in S.records){
-      if(d.slice(0,7)!==ym)continue;
-      const r=S.records[d][m.id];if(!r||!r.s)continue;
-      c[r.s]++;
-      if(r.s==='absent'&&!linked.has(m.id+'|'+d))c.open++;
-    }
+    for(const d in S.records)ids.forEach(id=>{const r=S.records[d][id];if(!r||!r.s)return;
+      if(r.s==='makeup'&&r.mk)link[r.mk]=(link[r.mk]||0)+1;
+      if(d.slice(0,7)!==ym)return;
+      c[r.s]++;if(r.s==='absent')ab.push(d)});
+    ab.sort().forEach(d=>{if(link[d]>0)link[d]--;else c.open++});
     const paid=c.present+c.makeup+c.cancel;
     return {m:m,c:c,paid:paid,amount:paid*(Number(m.fee)||0)};
   }).sort((a,b)=>a.m.days[0]-b.m.days[0]);
@@ -728,21 +761,21 @@ function viewSet(){
     el.setSelectionRange(k,k);
   };
   const addName=h('input',{id:'set-add-name',type:'text',placeholder:'이름','aria-label':'새 인원 이름'});
-  const addSel=[];
+  const addSel=[],addDbl=[];
   let addFeeVal=0;
   const addFee=h('input',{id:'set-add-fee',class:'fee',type:'text',inputmode:'numeric',placeholder:'1회 단가','aria-label':'1회 단가',
     oninput:e=>feeFormat(e,n=>{addFeeVal=n}),onkeydown:e=>{if(e.key==='Enter')addGo()}});
   const addGo=()=>{
     const v=addName.value.trim();if(!v){addName.focus();return}
     if(!addSel.length){toast('요일을 하나 이상 선택하세요',true);return}
-    addMember(v,addSel,addFeeVal);
+    addMember(v,addSel,addFeeVal,addDbl);
     ui.focus='set-add-name';render();
   };
   addName.addEventListener('keydown',e=>{if(e.key==='Enter')addGo()});
   root.append(h('div',{class:'card'},h('h2',null,'인원 등록'),
-    h('p',{class:'hint'},'오는 요일을 모두 고르세요. 단가는 요일과 상관없이 1회 기준이라, 월·수에 오면 한 주에 2회로 계산돼요.'),
+    h('p',{class:'hint'},'오는 요일을 모두 고르세요. 단가는 요일과 상관없이 1회 기준이라, 월·수에 오면 한 주에 2회로 계산돼요. 하루에 두 번 하는 요일은 한 번 더 눌러 2를 표시하세요.'),
     h('div',{class:'f2'},addName,addFee,h('span',{class:'muted'},'원')),
-    h('div',{class:'dayline'},dayPicker(addSel,0),h('button',{class:'btn primary small',type:'button',onclick:addGo},'+ 추가'))));
+    h('div',{class:'dayline'},dayPicker(addSel,0,null,addDbl),h('button',{class:'btn primary small',type:'button',onclick:addGo},'+ 추가'))));
 
   const list=h('div',{class:'card'},h('h2',null,'명단'),
     h('p',{class:'hint'},'가나다순입니다. 이름, 요일, 단가는 여기서 바로 고칠 수 있어요.'));
@@ -758,7 +791,7 @@ function viewSet(){
           m.name=v;markMem(m.id);render();
         }}),
         feeIn,h('span',{class:'muted'},'원')),
-      h('div',{class:'dayline'},dayPicker(m.days,1,()=>markMem(m.id)),
+      h('div',{class:'dayline'},dayPicker(m.days,1,()=>markMem(m.id),dbls(m)),
       h('div',{class:'del'},h('button',{class:'link',type:'button',onclick:()=>{
         if(!confirming){ui.confirmDel=m.id;render();return}
         removeMember(m);
